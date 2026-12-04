@@ -1,5 +1,5 @@
 // ============================================================
-// ARGOSAdmin — api/admin.js — lots 1, 2 et 3 (31/10/2026)
+// ARGOSAdmin — api/admin.js — lots 1, 2 et 3 (31/10/2026) ; film d'ouverture (04/12/2026)
 // Fonction serveur UNIQUE à actions (limite Vercel Hobby : 12 fonctions).
 // Appel : POST /api/admin  { action: "...", ...paramètres }
 // En-tête : Authorization: Bearer <jeton>  (sauf action "connexion")
@@ -175,6 +175,40 @@ async function requeteSignee(compte, methode, cle, options = {}) {
   return fetch(`https://${compte.hote}${uri}${requete ? "?" + requete.replace(/=$/, "") : ""}`, {
     method: methode, headers: envoi, body: options.corps,
   });
+}
+// ---------- 04/12/2026 — FILM D'OUVERTURE (un par client + un film par défaut) ----------
+// Tranché le 06/11 (dépôt par un bouton sur la fiche du client, vidéo rangée avec les pièces chez Scaleway, une par client)
+// et le 07/11 (client sans film → film par défaut). Les colonnes et la table sont créées ici, sans manipulation dans Neon,
+// et ouvertes en lecture au rôle argos_lecteur du portail.
+const FILM_TAILLE_MAX = 300 * 1024 * 1024;           // 300 Mo
+let filmPret = false;
+async function preparerFilm(sql) {
+  if (filmPret) return;
+  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_cle TEXT`;
+  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_bucket TEXT`;
+  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_taille BIGINT`;
+  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_type TEXT`;
+  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_depose_le TIMESTAMPTZ`;
+  await sql`CREATE TABLE IF NOT EXISTS argos_reglage (cle TEXT PRIMARY KEY, valeur JSONB, maj_le TIMESTAMPTZ DEFAULT NOW())`;
+  try {
+    await sql`GRANT SELECT ON argos_reglage TO argos_lecteur`;
+    await sql`GRANT SELECT (film_cle, film_bucket, film_taille, film_type, film_depose_le) ON argos_client TO argos_lecteur`;
+  } catch (e) { console.error("[film] droits argos_lecteur", e.message); }
+  filmPret = true;
+}
+// Film courant : { cle, bucket, taille, type, depose_le } ou null — client_id null = film par défaut
+async function lireFilm(sql, clientId) {
+  if (clientId) {
+    const r = await sql`SELECT film_cle AS cle, film_bucket AS bucket, film_taille AS taille, film_type AS type, film_depose_le AS depose_le FROM argos_client WHERE id = ${clientId}`;
+    if (!r.length) throw new Error("Client introuvable.");
+    return r[0].cle ? r[0] : null;
+  }
+  const r = await sql`SELECT valeur FROM argos_reglage WHERE cle = 'film_defaut'`;
+  return r.length && r[0].valeur && r[0].valeur.cle ? r[0].valeur : null;
+}
+async function retirerObjets(cle) {
+  const principal = compteScaleway("principal"), sauvegarde = compteScaleway("sauvegarde");
+  await Promise.allSettled([principal ? requeteSignee(principal, "DELETE", cle) : null, sauvegarde ? requeteSignee(sauvegarde, "DELETE", cle) : null]);
 }
 // Intitulé lisible proposé à partir du nom de fichier : sans extension, soulignés et tirets en espaces, majuscule initiale
 function intituleDepuisNom(nom) {
@@ -788,6 +822,68 @@ const actions = {
     if (echecs.length) throw new Error("Suppression incomplète côté stockage ; la pièce reste enregistrée. Réessayez.");
     await sql`DELETE FROM argos_piece WHERE id = ${id}`;
     await sql`UPDATE argos_site SET maj_le = NOW() WHERE id = ${r[0].site_id}`;
+    return { ok: true };
+  },
+
+  // ===== 04/12/2026 — FILM D'OUVERTURE =====
+  // État des deux films (celui du client demandé, s'il y en a un, et le film par défaut)
+  async film_etat(sql, p) {
+    await preparerFilm(sql);
+    const id = entier(p.client_id, 0);
+    return { client: id ? await lireFilm(sql, id) : null, defaut: await lireFilm(sql, null), stockage: stockagePret() };
+  },
+  // Étape 1 : adresses d'envoi signées vers les deux comptes (le fichier ne passe pas par le serveur)
+  async film_preparer(sql, p) {
+    if (!stockagePret()) throw new Error("Stockage Scaleway non configuré (variables SCW_* absentes sur Vercel).");
+    await preparerFilm(sql);
+    const id = entier(p.client_id, 0);
+    const type = texte(p.type_mime, 60);
+    if (!/^video\/(mp4|webm|quicktime)$/.test(type)) throw new Error("Le film doit être une vidéo MP4 (ou WebM).");
+    if (entier(p.taille, 0) > FILM_TAILLE_MAX) throw new Error("Film trop lourd (300 Mo au plus) : réexportez-le en 1080p.");
+    if (id) { const c = await sql`SELECT id FROM argos_client WHERE id = ${id}`; if (!c.length) throw new Error("Client introuvable."); }
+    const cle = `${id ? "client-" + id : "commun"}/film/${Date.now()}-${nomFichierPropre(p.nom_fichier)}`;
+    return { cle_objet: cle,
+      envoi_principal: adresseSignee(compteScaleway("principal"), "PUT", cle, 1800),
+      envoi_sauvegarde: adresseSignee(compteScaleway("sauvegarde"), "PUT", cle, 1800) };
+  },
+  // Étape 2 : vérification de la présence dans les deux comptes, enregistrement, retrait de l'ancien film
+  async film_enregistrer(sql, p) {
+    await preparerFilm(sql);
+    const id = entier(p.client_id, 0);
+    const cle = texte(p.cle_objet, 600);
+    if (!cle.startsWith(`${id ? "client-" + id : "commun"}/film/`)) throw new Error("Clé d'objet incohérente.");
+    const principal = compteScaleway("principal"), sauvegarde = compteScaleway("sauvegarde");
+    const [rp, rs] = await Promise.all([requeteSignee(principal, "HEAD", cle), requeteSignee(sauvegarde, "HEAD", cle)]);
+    if (!rp.ok) throw new Error("Le film n'est pas arrivé dans le compte principal (réponse " + rp.status + ").");
+    const film = { cle, bucket: principal.bucket, taille: entier(p.taille, 0) || Number(rp.headers.get("content-length")) || 0,
+      type: texte(p.type_mime, 60) || "video/mp4", depose_le: new Date().toISOString() };
+    const ancien = await lireFilm(sql, id || null);
+    if (id) {
+      await sql`UPDATE argos_client SET film_cle = ${film.cle}, film_bucket = ${film.bucket}, film_taille = ${film.taille}, film_type = ${film.type}, film_depose_le = NOW(), maj_le = NOW() WHERE id = ${id}`;
+    } else {
+      await sql`INSERT INTO argos_reglage (cle, valeur, maj_le) VALUES ('film_defaut', ${JSON.stringify(film)}::jsonb, NOW())
+                ON CONFLICT (cle) DO UPDATE SET valeur = ${JSON.stringify(film)}::jsonb, maj_le = NOW()`;
+    }
+    if (ancien && ancien.cle !== cle) await retirerObjets(ancien.cle);
+    if (!rs.ok && id) await sql`INSERT INTO argos_evenement (client_id, nature, detail) VALUES (${id}, 'sauvegarde_echec', ${"Copie de sauvegarde absente pour le film " + cle})`;
+    return { ok: true, copie_sauvegarde: rs.ok, film };
+  },
+  // Adresse de lecture signée (10 minutes) pour visionner le film depuis ARGOSAdmin
+  async film_lien(sql, p) {
+    await preparerFilm(sql);
+    const f = await lireFilm(sql, entier(p.client_id, 0) || null);
+    if (!f) throw new Error("Aucun film déposé.");
+    return { url: adresseSignee(compteScaleway("principal"), "GET", f.cle, 600) };
+  },
+  // Retrait (le client retombe sur le film par défaut)
+  async film_supprimer(sql, p) {
+    await preparerFilm(sql);
+    const id = entier(p.client_id, 0);
+    const f = await lireFilm(sql, id || null);
+    if (!f) return { ok: true };
+    if (id) await sql`UPDATE argos_client SET film_cle = NULL, film_bucket = NULL, film_taille = NULL, film_type = NULL, film_depose_le = NULL, maj_le = NOW() WHERE id = ${id}`;
+    else await sql`DELETE FROM argos_reglage WHERE cle = 'film_defaut'`;
+    await retirerObjets(f.cle);
     return { ok: true };
   },
 
