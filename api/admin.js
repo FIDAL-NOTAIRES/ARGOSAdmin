@@ -178,22 +178,18 @@ async function requeteSignee(compte, methode, cle, options = {}) {
 }
 // ---------- 04/12/2026 — FILM D'OUVERTURE (un par client + un film par défaut) ----------
 // Tranché le 06/11 (dépôt par un bouton sur la fiche du client, vidéo rangée avec les pièces chez Scaleway, une par client)
-// et le 07/11 (client sans film → film par défaut). Les colonnes et la table sont créées ici, sans manipulation dans Neon,
-// et ouvertes en lecture au rôle argos_lecteur du portail.
+// et le 07/11 (client sans film → film par défaut). Colonnes et table : script argos_lot_film.sql (voir ci-dessous).
 const FILM_TAILLE_MAX = 300 * 1024 * 1024;           // 300 Mo
 let filmPret = false;
+// 04/12/2026 (soir) : ARGOSAdmin ne modifie PLUS la structure de la base. Son rôle de connexion n'est pas propriétaire des tables
+// (« must be owner of table argos_client », constaté en ligne), et PostgreSQL exige le propriétaire même quand la colonne existe déjà.
+// Les colonnes et la table sont posées une fois par le script argos_lot_film.sql, joué dans l'éditeur SQL de Neon ; ici on vérifie seulement.
 async function preparerFilm(sql) {
   if (filmPret) return;
-  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_cle TEXT`;
-  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_bucket TEXT`;
-  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_taille BIGINT`;
-  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_type TEXT`;
-  await sql`ALTER TABLE argos_client ADD COLUMN IF NOT EXISTS film_depose_le TIMESTAMPTZ`;
-  await sql`CREATE TABLE IF NOT EXISTS argos_reglage (cle TEXT PRIMARY KEY, valeur JSONB, maj_le TIMESTAMPTZ DEFAULT NOW())`;
-  try {
-    await sql`GRANT SELECT ON argos_reglage TO argos_lecteur`;
-    await sql`GRANT SELECT (film_cle, film_bucket, film_taille, film_type, film_depose_le) ON argos_client TO argos_lecteur`;
-  } catch (e) { console.error("[film] droits argos_lecteur", e.message); }
+  const c = await sql`SELECT COUNT(*)::int AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'argos_client'
+    AND column_name IN ('film_cle', 'film_bucket', 'film_taille', 'film_type', 'film_depose_le')`;
+  const t = await sql`SELECT to_regclass('argos_reglage') AS t`;
+  if (c[0].n < 5 || !t[0].t) throw new Error("La base n'est pas encore préparée pour le film d'ouverture : jouez une fois le script argos_lot_film.sql dans l'éditeur SQL de Neon, puis rechargez cette page.");
   filmPret = true;
 }
 // Film courant : { cle, bucket, taille, type, depose_le } ou null — client_id null = film par défaut
