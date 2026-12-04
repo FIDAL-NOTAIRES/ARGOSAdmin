@@ -65,6 +65,11 @@
   .btn[disabled]{opacity:.55;cursor:default}
   .erreur{color:var(--carmin);font-size:14px;margin-top:10px;min-height:18px}
   .info{color:var(--gris);font-size:13px}
+  .film-zone .film-ligne{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .film-zone .film-etat{flex:1;min-width:220px}
+  .film-zone .film-barre{height:6px;background:var(--trait);border-radius:3px;overflow:hidden;margin-top:8px}
+  .film-zone .film-barre i{display:block;height:100%;width:0;background:var(--canard);transition:width .2s}
+  .film-zone video{display:block;width:100%;max-width:640px;margin-top:12px;border-radius:8px;background:#0F2238}
 
   /* ---- en-tête de page ---- */
   .entete{display:flex;align-items:baseline;gap:16px;margin-bottom:18px;flex-wrap:wrap}
@@ -389,6 +394,14 @@
       </table>
       <div class="vide" id="vide-clients" style="display:none">Aucun client pour l'instant. Créez le premier avec le bouton ci-dessus.</div>
     </div>
+    <!-- 04/12/2026 : film par défaut, joué pour tout client qui n'a pas de film à lui -->
+    <div class="bloc">
+      <div class="titre">
+        <h3>Film d'ouverture par défaut</h3>
+        <span class="petit">joué pour tout client qui n'a pas de film à lui (Concorde, Champs-Élysées, Arc de Triomphe)</span>
+      </div>
+      <div id="film-defaut" class="film-zone"></div>
+    </div>
   </section>
 
   <!-- ===================== ÉCHÉANCES TECHNIQUES (lot 4) ===================== -->
@@ -502,6 +515,15 @@
           <button class="btn second" type="button" onclick="basculer('form-modifier-client',false)">Fermer</button>
         </div>
       </div>
+    </div>
+
+    <!-- 04/12/2026 : film d'ouverture du client -->
+    <div class="bloc">
+      <div class="titre">
+        <h3>Film d'ouverture</h3>
+        <span class="petit">joué à chaque connexion au portail, sur ordinateur et sur téléphone</span>
+      </div>
+      <div id="film-client" class="film-zone"></div>
     </div>
 
     <!-- Sites -->
@@ -871,6 +893,7 @@ async function chargerClients(sonder){
     afficherClients(r.clients);
     afficherBande(r.alertes);
     afficherBandeEcheances(r.echeances || []);
+    afficherFilm("film-defaut", 0);
     if(sonder && r.clients.some(c => c.url_site)){
       $("info-sondage").textContent = "Vérification des sites clients…";
       try{ await api("sonder"); }catch(e){ console.warn(e); }
@@ -1081,6 +1104,8 @@ function afficherFiche(r){
     cs.appendChild(tr);
   }
 
+  // 04/12 : film d'ouverture du client
+  afficherFilm("film-client", c.id);
   // utilisateurs (lot 3)
   afficherUtilisateurs(r);
   // journal des connexions (lot 3)
@@ -2191,6 +2216,66 @@ function trouverDepot(id){
 function majDepot(d, etat, extra){
   d.etat = etat; Object.assign(d, extra || {});
   dessinerDepots(d.conteneur);
+}
+// ===== 04/12/2026 — FILM D'OUVERTURE (client ou défaut) : dépôt direct vers les deux comptes Scaleway =====
+function tailleMo(o){ return o ? (o / 1048576).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Mo" : ""; }
+async function afficherFilm(zoneId, clientId){
+  const z = $(zoneId); if(!z) return;
+  z.dataset.client = clientId || 0;
+  z.innerHTML = `<p class="petit">Lecture de l'état du film…</p>`;
+  let r;
+  try{ r = await api("film_etat", { client_id: clientId || 0 }); }
+  catch(e){ z.innerHTML = `<div class="erreur" style="display:block">${html(e.message)}</div>`; return; }
+  const f = clientId ? r.client : r.defaut;
+  let etat;
+  if(f) etat = `<strong>Film déposé le ${dateFr(f.depose_le)}</strong> <span class="petit">— ${tailleMo(f.taille)}</span>`;
+  else if(clientId) etat = r.defaut ? `<strong>Aucun film propre à ce client.</strong> <span class="petit">Le film par défaut est joué à sa place.</span>`
+                                    : `<strong>Aucun film propre à ce client</strong> <span class="petit">et pas encore de film par défaut : l'ouverture actuelle (vue 3D) est jouée.</span>`;
+  else etat = `<strong>Aucun film par défaut déposé.</strong> <span class="petit">Les clients sans film gardent l'ouverture actuelle (vue 3D).</span>`;
+  z.innerHTML = `<div class="film-ligne"><div class="film-etat">${etat}</div>
+      <button class="btn" type="button" ${r.stockage ? "" : "disabled title=\"Stockage Scaleway non configuré\""} onclick="this.nextElementSibling.click()">${f ? "Remplacer le film" : "Déposer un film"}</button>
+      <input type="file" accept="video/mp4,video/webm" style="display:none" onchange="deposerFilm('${zoneId}', this.files[0]); this.value=''">
+      ${f ? `<button class="btn second" type="button" onclick="voirFilm('${zoneId}')">Voir</button>
+             <button class="btn danger" type="button" onclick="retirerFilm('${zoneId}')">Retirer</button>` : ""}
+    </div>
+    <p class="info" style="margin:6px 0 0">Vidéo MP4 en 1080p, sans le son, qui démarre sur le fond bleu FIDAL. Le passage à la carte se fait en fondu, à la fin du film.</p>
+    <div class="film-suivi"></div>`;
+}
+async function deposerFilm(zoneId, fichier){
+  if(!fichier) return;
+  const z = $(zoneId), clientId = Number(z.dataset.client) || 0, suivi = z.querySelector(".film-suivi");
+  const montrer = (txt, pct) => { suivi.innerHTML = `<p class="petit" style="margin:10px 0 0">${html(txt)}</p>` + (pct == null ? "" : `<div class="film-barre"><i style="width:${pct}%"></i></div>`); };
+  z.querySelectorAll("button").forEach(b => b.disabled = true);
+  try{
+    if(!/^video\/(mp4|webm)$/.test(fichier.type)) throw new Error("Le film doit être une vidéo MP4 (ou WebM).");
+    montrer("Préparation de l'envoi…");
+    const prep = await api("film_preparer", { client_id: clientId, nom_fichier: fichier.name, type_mime: fichier.type, taille: fichier.size });
+    await envoyerVers(prep.envoi_principal, fichier, pct => montrer("Envoi vers le compte principal… " + pct + " %", pct));
+    let sauvegardeOk = true;
+    try{ await envoyerVers(prep.envoi_sauvegarde, fichier, pct => montrer("Copie vers le compte de sauvegarde… " + pct + " %", pct)); }
+    catch(e){ sauvegardeOk = false; console.warn("sauvegarde du film", e); }
+    montrer("Enregistrement…");
+    const r = await api("film_enregistrer", { client_id: clientId, cle_objet: prep.cle_objet, type_mime: fichier.type, taille: fichier.size });
+    await afficherFilm(zoneId, clientId);
+    message(r.copie_sauvegarde && sauvegardeOk ? "Film enregistré dans les deux comptes." : "Film enregistré, mais la copie de sauvegarde a échoué : redéposez-le.");
+  }catch(e){
+    montrer("Échec : " + e.message);
+    z.querySelectorAll("button").forEach(b => b.disabled = false);
+  }
+}
+async function voirFilm(zoneId){
+  const z = $(zoneId), suivi = z.querySelector(".film-suivi");
+  try{
+    const r = await api("film_lien", { client_id: Number(z.dataset.client) || 0 });
+    suivi.innerHTML = `<video controls muted playsinline src="${html(r.url)}"></video>`;
+    suivi.querySelector("video").play().catch(()=>{});
+  }catch(e){ message(e.message); }
+}
+async function retirerFilm(zoneId){
+  const z = $(zoneId), clientId = Number(z.dataset.client) || 0;
+  if(!confirm(clientId ? "Retirer le film de ce client ? Le film par défaut sera joué à sa place." : "Retirer le film par défaut ? Les clients sans film retrouveront l'ouverture en vue 3D.")) return;
+  try{ await api("film_supprimer", { client_id: clientId }); await afficherFilm(zoneId, clientId); message("Film retiré."); }
+  catch(e){ message(e.message); }
 }
 // Envoi direct vers le stockage avec progression (XMLHttpRequest : seul moyen d'avoir le pourcentage d'envoi)
 function envoyerVers(url, fichier, surProgression){
