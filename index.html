@@ -2421,16 +2421,17 @@ function accesEchap(t){ return String(t == null ? "" : t).replace(/[&<>"]/g, c =
    ARGOSADMIN est réservé à l'administrateur général (arbitrage du 20/11/2026) : il n'est inscrit dans aucun profil de CARNET.
    Sans rapport avec la connexion propre à ARGOSADMIN (jeton de session de 8 h), qui reste demandée ensuite telle quelle,
    ni avec les comptes des clients sur les portails ARGOS, que ce voile ne concerne pas. */
-const ACCES = { CARNET: "https://carnet-ivory.vercel.app/api/carnet", OUTIL: "argosadmin", PLATEFORME: "https://phare-ashy.vercel.app/", CLE: "argosadmin.acces", REPLI_MS: 7 * 864e5 };
+const ACCES = { CARNET: "https://carnet-ivory.vercel.app/api/carnet", OUTIL: "argosadmin", PLATEFORME: "https://phare-ashy.vercel.app/", CLE: "argosadmin.acces", REPLI_MS: 7 * 864e5, POSTE: "argosadmin.poste" };
 window.ACCES_ARGOSADMIN = { verifie: false, niveau: 0, personne: null };
 function accesLire(){ try{ return JSON.parse(localStorage.getItem(ACCES.CLE) || "null"); }catch(e){ return null; } }
 function accesGarder(o){ try{ if(o) localStorage.setItem(ACCES.CLE, JSON.stringify(o)); else localStorage.removeItem(ACCES.CLE); }catch(e){} }
+function accesPoste(v){ try{ if(v === undefined) return localStorage.getItem(ACCES.POSTE) || ""; if(v) localStorage.setItem(ACCES.POSTE, v); }catch(e){} return ""; }   // 08/12/2026 : poste reconnu (double authentification)
 async function accesCarnet(action, corps){
   let r;
   try{ r = await fetch(ACCES.CARNET, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(Object.assign({action}, corps || {}))}); }
   catch(e){ const x = new Error("CARNET ne répond pas."); x.muet = true; throw x; }
   const d = await r.json().catch(() => ({}));
-  if(!r.ok){ const x = new Error(d.erreur || ("Erreur " + r.status)); x.code = r.status; if(r.status >= 500) x.muet = true; throw x; }
+  if(!r.ok){ const x = new Error(d.erreur || ("Erreur " + r.status)); x.code = r.status; x.donnees = d; if(r.status >= 500) x.muet = true; throw x; }
   return d;
 }
 function accesCarte(html){ const v = document.getElementById("acces-voile"); v.hidden = false; document.getElementById("acces-carte").innerHTML = "<h2>ARGOSADMIN</h2>" + html; }
@@ -2440,21 +2441,51 @@ function accesOuvrir(niveau, personne, repli){
   const b = document.getElementById("acces-bandeau"); if(b) b.remove();
   if(repli){ const z = document.createElement("div"); z.id = "acces-bandeau"; z.textContent = "CARNET ne répond pas : accès ouvert sur vos derniers droits connus (valables sept jours)."; document.body.appendChild(z); }
 }
-function accesEcranConnexion(message){
-  accesCarte('<p class="acces-msg">Connectez-vous avec vos initiales et votre mot de passe, les mêmes que sur PLATEFORME.</p>'
-    + (message ? '<p class="acces-err">' + accesEchap(message) + '</p>' : '')
+/* 08/12/2026 (arbitrages de JFD du 08/12/2026) — trois ajouts au voile commun des outils :
+   1) DOUBLE AUTHENTIFICATION comme dans PLATEFORME et VITIS : après le mot de passe, le code à six chiffres du téléphone
+      (ou un code de secours), sauf sur un poste déjà reconnu (trente jours) ;
+   2) CONNEXION UNIQUE : sans connexion valable, l'outil passe une fois par PLATEFORME, qui le renvoie ici déjà connecté
+      (adresse « ?retour= ») ; si l'on revient sans connexion, l'écran de connexion de l'outil prend le relais ;
+   3) PLAGE D'ACCÈS 8 h - 19 h, jours ouvrés : hors plage, l'écran de fermeture ; l'accès d'urgence se demande dans PLATEFORME. */
+function accesFerme(e){
+  const f = (e && e.donnees && e.donnees.ferme) || {};
+  accesCarte('<p class="acces-msg" style="font-size:18px;margin-bottom:6px"><b>' + accesEchap(f.titre || "L'étude est fermée.") + "</b></p>"
+    + '<p class="acces-msg">' + accesEchap(f.texte || "") + "</p>"
+    + '<p class="acces-msg">En cas d\'urgence, l\'accès se demande dans PLATEFORME.</p>'
+    + '<div class="acces-actions"><a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a></div>');
+}
+function accesAdresseRetour(){ return ACCES.PLATEFORME + "?retour=" + encodeURIComponent(location.origin + location.pathname + location.search); }
+function accesParPlateforme(){
+  /* une seule tentative par onglet, pour ne jamais tourner en rond */
+  try{ if(sessionStorage.getItem(ACCES.CLE + ".sso")) return false; sessionStorage.setItem(ACCES.CLE + ".sso", "1"); }catch(e){ return false; }
+  location.replace(accesAdresseRetour());
+  return true;
+}
+function accesEcranConnexion(message, garde){
+  const code = !!(garde && garde.code);
+  accesCarte('<p class="acces-msg">' + (code ? "Saisissez le code à six chiffres affiché par votre téléphone (ou un code de secours)." : "Connectez-vous avec vos initiales et votre mot de passe, les mêmes que sur PLATEFORME.") + "</p>"
+    + (message ? '<p class="acces-err">' + accesEchap(message) + "</p>" : "")
     + '<form id="acces-form"><label for="acces-id">Identifiant (initiales)</label><input id="acces-id" autocomplete="username" autocapitalize="none" spellcheck="false">'
     + '<label for="acces-mdp">Mot de passe</label><input id="acces-mdp" type="password" autocomplete="current-password">'
-    + '<div class="acces-actions"><button type="submit">Se connecter</button><a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a></div></form>');
-  const f = document.getElementById("acces-form");
+    + (code ? '<label for="acces-code">Code du téléphone</label><input id="acces-code" inputmode="numeric" autocomplete="one-time-code">' : "")
+    + '<div class="acces-actions"><button type="submit">Se connecter</button><a href="' + accesAdresseRetour() + '">Se connecter par PLATEFORME</a></div></form>');
+  const f = document.getElementById("acces-form"), ci = document.getElementById("acces-id"), cm = document.getElementById("acces-mdp"), cc = document.getElementById("acces-code");
+  if(garde){ ci.value = garde.id || ""; cm.value = garde.mdp || ""; }
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault(); const bt = f.querySelector("button"); bt.disabled = true;
+    const id = ci.value.trim(), mdp = cm.value, corps = {identifiant: id, mdp, deux_facteurs: true, poste: accesPoste()};
+    if(cc && cc.value.trim()) corps.code = cc.value.trim();
     try{
-      const d = await accesCarnet("p_connexion", {identifiant: document.getElementById("acces-id").value.trim(), mdp: document.getElementById("acces-mdp").value});
+      const d = await accesCarnet("p_connexion", corps);
+      if(d.code_demande){ accesEcranConnexion("", {code: true, id, mdp}); return; }
+      if(d.poste) accesPoste(d.poste);
       accesDecider(d, d.jeton);
-    }catch(e){ accesEcranConnexion(e.muet ? "CARNET ne répond pas pour l'instant : réessayez dans un moment." : e.message); }
+    }catch(e){
+      if(e.code === 423 && e.donnees && e.donnees.ferme){ if(e.donnees.poste) accesPoste(e.donnees.poste); accesFerme(e); return; }
+      accesEcranConnexion(e.muet ? "Le service de connexion ne répond pas pour l'instant : réessayez dans un moment." : e.message, {code, id, mdp: code ? mdp : ""});
+    }
   });
-  const c = document.getElementById("acces-id"); if(c) c.focus();
+  const c = code ? cc : ci; if(c) c.focus();
 }
 function accesDecider(d, jeton){
   const nom = d.personne ? [d.personne.prenom, d.personne.nom].filter(Boolean).join(" ") : "";
@@ -2464,6 +2495,7 @@ function accesDecider(d, jeton){
       + '<div class="acces-actions"><a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a></div>'); return;
   }
   const niveau = Number((d.acces || {})[ACCES.OUTIL]) || 0;
+  try{ sessionStorage.removeItem(ACCES.CLE + ".sso"); }catch(e){}
   accesGarder({jeton, niveau, le: Date.now(), personne: d.personne || null, contact: d.contact || ""});
   if(niveau >= 1){ accesOuvrir(niveau, d.personne, false); return; }
   const sujet = "PLATEFORME — demande d'accès à ARGOSADMIN", corps = "Bonjour,\n\nJe souhaite accéder à l'outil ARGOSADMIN.\n\n" + nom;
@@ -2480,7 +2512,7 @@ async function accesVerifier(){
     try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){} }   // le jeton ne reste pas dans l'adresse
   const garde = accesLire();
   if(!jeton && garde && garde.jeton) jeton = garde.jeton;
-  if(!jeton){ accesEcranConnexion(); return; }
+  if(!jeton){ if(!accesParPlateforme()) accesEcranConnexion(); return; }   // 08/12/2026 : connexion unique par PLATEFORME
   try{ accesDecider(await accesCarnet("p_moi", {jeton}), jeton); }
   catch(e){
     if(e.muet){
@@ -2489,7 +2521,10 @@ async function accesVerifier(){
       document.getElementById("acces-re").addEventListener("click", () => { accesCarte('<p class="acces-msg">Vérification de votre accès…</p>'); accesVerifier(); });
       return;
     }
-    accesGarder(null); accesEcranConnexion(e.code === 401 ? "Connexion expirée, reconnectez-vous." : e.message);
+    accesGarder(null);
+    if(e.code === 423 && e.donnees && e.donnees.ferme){ accesFerme(e); return; }   // 08/12/2026 : hors plage
+    if(e.code === 401 && accesParPlateforme()) return;
+    accesEcranConnexion(e.code === 401 ? (e.message || "Connexion expirée, reconnectez-vous.") : e.message);
   }
 }
 accesVerifier();
