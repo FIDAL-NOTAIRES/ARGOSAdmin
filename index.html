@@ -2447,12 +2447,47 @@ function accesOuvrir(niveau, personne, repli){
    2) CONNEXION UNIQUE : sans connexion valable, l'outil passe une fois par PLATEFORME, qui le renvoie ici déjà connecté
       (adresse « ?retour= ») ; si l'on revient sans connexion, l'écran de connexion de l'outil prend le relais ;
    3) PLAGE D'ACCÈS 8 h - 19 h, jours ouvrés : hors plage, l'écran de fermeture ; l'accès d'urgence se demande dans PLATEFORME. */
+/* LOT 10 de CARNET (08/12/2026 soir ; arbitrages vocaux de JFD du 08/12) — commun aux outils :
+   1) AVANT LA FERMETURE, une fenêtre prévient 15, 10 puis 5 minutes avant la fin de l'accès (19 h, ou la fin d'un accès
+      d'urgence) ; à l'heure dite, l'outil montre de lui-même l'écran de fermeture (et non plus « Connexion expirée ») ;
+      rien pour qui n'a pas de fin (administrateur général, notaires associés et salariés) ;
+   2) L'ÉCRAN DE FERMETURE porte le bouton « Demander un accès d'urgence », qui ouvre directement la demande dans PLATEFORME ;
+   3) un appel au serveur de l'outil refusé pour cause de fermeture (423) fait aussitôt afficher cet écran. */
+var accesPlageFin = 0, accesPlageUrgence = false, accesPlageVus = new Set(), accesPlageMin = null;
+function accesPlage(p){
+  const fin = p && p.fin ? Number(p.fin) : 0;
+  if(fin !== accesPlageFin) accesPlageVus = new Set();
+  accesPlageFin = fin; accesPlageUrgence = !!(p && p.urgence);
+  if(accesPlageMin){ clearInterval(accesPlageMin); accesPlageMin = null; }
+  if(!fin) return;
+  const tour = () => {
+    const reste = accesPlageFin - Date.now();
+    if(reste <= 0){ clearInterval(accesPlageMin); accesPlageMin = null; accesPlageFin = 0; accesAvisCacher(); accesVerifier(); return; }
+    const mn = Math.ceil(reste / 60000), seuil = [15, 10, 5].filter((x) => mn <= x).pop();
+    if(seuil && !accesPlageVus.has(seuil)){ [15, 10, 5].forEach((x) => { if(x >= seuil) accesPlageVus.add(x); }); accesAvis(mn); }
+  };
+  accesPlageMin = setInterval(tour, 20000); tour();
+}
+function accesAvisCacher(){ const z = document.getElementById("acces-avis"); if(z) z.hidden = true; }
+function accesAvis(mn){
+  let z = document.getElementById("acces-avis");
+  if(!z){
+    z = document.createElement("div"); z.id = "acces-avis"; z.setAttribute("role", "alertdialog"); z.setAttribute("aria-live", "assertive");
+    z.style.cssText = "position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:2147483000;width:min(440px,calc(100% - 32px));background:#16283A;color:#E8EFF5;border:2px solid #FFC900;border-radius:10px;padding:14px 18px;box-shadow:0 18px 40px rgba(0,0,0,.45);font:15px/1.45 system-ui,'Segoe UI',sans-serif";
+    document.body.appendChild(z);
+  }
+  z.innerHTML = '<b style="color:#FFC900;font-size:16px">' + (accesPlageUrgence ? "Votre accès d'urgence se termine dans " : "L'étude ferme dans ") + mn + " minute" + (mn > 1 ? "s" : "") + ".</b>"
+    + '<p style="margin:6px 0 10px;color:#B8C7D4">Enregistrez votre travail : à l\'heure dite, l\'outil se fermera de lui-même.</p>'
+    + '<button type="button" style="font:inherit;font-weight:600;padding:6px 14px;border:0;border-radius:5px;background:#FFC900;color:#1B2A3A;cursor:pointer">J\'ai compris</button>';
+  z.hidden = false; z.querySelector("button").onclick = () => { z.hidden = true; };
+}
 function accesFerme(e){
   const f = (e && e.donnees && e.donnees.ferme) || {};
   accesCarte('<p class="acces-msg" style="font-size:18px;margin-bottom:6px"><b>' + accesEchap(f.titre || "L'étude est fermée.") + "</b></p>"
     + '<p class="acces-msg">' + accesEchap(f.texte || "") + "</p>"
-    + '<p class="acces-msg">En cas d\'urgence, l\'accès se demande dans PLATEFORME.</p>'
-    + '<div class="acces-actions"><a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a></div>');
+    + '<p class="acces-msg">En cas d\'urgence, demandez l\'accès : la première demande de la semaine, un jour ouvré, ouvre une heure tout de suite ; les autres partent à Jean-François Dumetz, avec un courriel préparé.</p>'
+    + '<div class="acces-actions"><a href="' + ACCES.PLATEFORME + '?urgence=1&retour=' + encodeURIComponent(location.origin + location.pathname + location.search) + '">Demander un accès d\'urgence</a><a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a></div>');
+  accesPlage(null); accesAvisCacher();   // lot 10
 }
 function accesAdresseRetour(){ return ACCES.PLATEFORME + "?retour=" + encodeURIComponent(location.origin + location.pathname + location.search); }
 function accesParPlateforme(){
@@ -2497,6 +2532,7 @@ function accesDecider(d, jeton){
   const niveau = Number((d.acces || {})[ACCES.OUTIL]) || 0;
   try{ sessionStorage.removeItem(ACCES.CLE + ".sso"); }catch(e){}
   accesGarder({jeton, niveau, le: Date.now(), personne: d.personne || null, contact: d.contact || ""});
+  accesPlage(d.plage);   // lot 10 : avertissements avant la fin de l'accès
   if(niveau >= 1){ accesOuvrir(niveau, d.personne, false); return; }
   const sujet = "PLATEFORME — demande d'accès à ARGOSADMIN", corps = "Bonjour,\n\nJe souhaite accéder à l'outil ARGOSADMIN.\n\n" + nom;
   accesCarte('<p class="acces-msg">' + (nom ? accesEchap(nom) + " : " : "") + '<b>en attente d\'ouverture d\'accès.</b><br>Votre compte n\'a pas encore accès à ARGOSADMIN.</p>'
