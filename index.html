@@ -2565,5 +2565,60 @@ async function accesVerifier(){
 }
 accesVerifier();
 </script>
+<!-- 11/12/2026 (JFD : « travaille sur l'accueil pour chaque outil ») — animation d'ouverture commune, reprise d'ASSISTANT :
+     le nom de l'outil, un trait cyan, « FIDAL Notaires », sur fond nuit ; jouée une fois par session, après le voile d'accès
+     s'il y en a un ; rien si l'utilisateur a demandé moins d'animations. Bloc autonome : styles et script préfixés. -->
+<style>
+#fidal-intro{position:fixed;inset:0;z-index:2147483000;background:#0F2238;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.9rem;pointer-events:none}
+#fidal-intro[hidden]{display:none!important}
+#fidal-intro .fi-nom{font:normal clamp(2.6rem,8vw,5.2rem)/1 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#E8EFF5;text-align:center;padding:0 16px}
+#fidal-intro .fi-trait{width:0;height:1px;background:#6DD5DC;box-shadow:0 0 10px #6DD5DC}
+#fidal-intro .fi-sous{font:12px Consolas,"Cascadia Mono","Lucida Console",monospace;letter-spacing:.32em;text-transform:uppercase;color:#92A6B8;opacity:0}
+#fidal-intro.fi-joue .fi-nom{animation:fiNom 1.1s cubic-bezier(.2,.7,.2,1) both}
+#fidal-intro.fi-joue .fi-trait{animation:fiTrait .9s .45s ease-out both}
+#fidal-intro.fi-joue .fi-sous{animation:fiSous .6s .9s ease-out both}
+#fidal-intro.fi-part{animation:fiPart .7s cubic-bezier(.6,0,.3,1) both}
+@keyframes fiNom{from{opacity:0;letter-spacing:.6em;filter:blur(6px)}to{opacity:1;letter-spacing:.06em;filter:none}}
+@keyframes fiTrait{from{width:0}to{width:min(22rem,60vw)}}
+@keyframes fiSous{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes fiPart{to{opacity:0;transform:translateY(-38vh) scale(.55)}}
+</style>
+<div id="fidal-intro" hidden aria-hidden="true"><div class="fi-nom">ARGOSADMIN</div><div class="fi-trait"></div><div class="fi-sous">FIDAL Notaires</div></div>
+<script>
+(function(){
+  var CLE = 'fidal.intro.argosadmin';
+  try { if (sessionStorage.getItem(CLE) === '1') return; } catch (e) {}
+  if (window.VUE_RELAIS || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  var fait = false;
+  function voileVisible(){
+    var ids = ['acces-voile', 'voile'];
+    for (var k = 0; k < ids.length; k++) {
+      var v = document.getElementById(ids[k]);
+      if (v && !v.hidden && getComputedStyle(v).display !== 'none' && getComputedStyle(v).visibility !== 'hidden') return true;
+    }
+    return false;
+  }
+  function pret(){
+    if (window.VUE_RELAIS) return false;
+    if (typeof window.ACCES_OUVERT !== 'undefined') return window.ACCES_OUVERT === true;
+    return !voileVisible();
+  }
+  function jouer(){
+    if (fait) return; fait = true;
+    try { sessionStorage.setItem(CLE, '1'); } catch (e) {}
+    var i = document.getElementById('fidal-intro'); if (!i) return;
+    i.hidden = false; i.classList.add('fi-joue');
+    setTimeout(function(){ i.classList.add('fi-part'); }, 1700);
+    setTimeout(function(){ i.hidden = true; i.classList.remove('fi-joue', 'fi-part'); }, 2450);
+  }
+  // première vérification après le chargement (le voile d'accès se pose au démarrage des outils qui en ont un)
+  function suivre(){
+    var t = setInterval(function(){ if (pret()) { clearInterval(t); jouer(); } }, 150);
+    setTimeout(function(){ clearInterval(t); }, 120000);
+  }
+  if (document.readyState === 'complete') setTimeout(suivre, 300); else window.addEventListener('load', function(){ setTimeout(suivre, 300); });
+})();
+</script>
+
 </body>
 </html>
