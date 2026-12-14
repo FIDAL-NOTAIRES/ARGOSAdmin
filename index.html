@@ -2577,11 +2577,17 @@ accesVerifier();
 #fidal-intro.fi-joue .fi-nom{animation:fiNom 1.1s cubic-bezier(.2,.7,.2,1) both}
 #fidal-intro.fi-joue .fi-trait{animation:fiTrait .9s .45s ease-out both}
 #fidal-intro.fi-joue .fi-sous{animation:fiSous .6s .9s ease-out both}
-#fidal-intro.fi-part{animation:fiPart .7s cubic-bezier(.6,0,.3,1) both}
+#fidal-intro.fi-part{animation:fiRideau .85s cubic-bezier(.7,0,.2,1) both}
+#fidal-intro.fi-part .fi-nom,#fidal-intro.fi-part .fi-sous{animation:fiEfface .3s ease both}
+#fidal-intro.fi-part .fi-trait{animation:fiTraitLarge .85s cubic-bezier(.7,0,.2,1) both}
 @keyframes fiNom{from{opacity:0;letter-spacing:.6em;filter:blur(6px)}to{opacity:1;letter-spacing:.06em;filter:none}}
 @keyframes fiTrait{from{width:0}to{width:min(22rem,60vw)}}
 @keyframes fiSous{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-@keyframes fiPart{to{opacity:0;transform:translateY(-38vh) scale(.55)}}
+/* 14/12/2026 (JFD, choix 2 « rideau depuis le trait ») : le trait cyan s'étire d'un bord à l'autre, puis l'écran s'ouvre
+   en deux depuis ce trait, vers le haut et vers le bas (remplace la sortie vers le haut). */
+@keyframes fiRideau{0%,35%{clip-path:inset(0 0 0 0)}100%{clip-path:inset(50% 0 50% 0)}}
+@keyframes fiEfface{to{opacity:0}}
+@keyframes fiTraitLarge{0%{width:min(22rem,60vw)}35%{width:100vw}100%{width:100vw;opacity:0}}
 </style>
 <div id="fidal-intro" hidden aria-hidden="true"><div class="fi-nom">ARGOSADMIN</div><div class="fi-trait"></div><div class="fi-sous">FIDAL Notaires</div></div>
 <script>
@@ -2609,7 +2615,7 @@ accesVerifier();
     var i = document.getElementById('fidal-intro'); if (!i) return;
     i.hidden = false; i.classList.add('fi-joue');
     setTimeout(function(){ i.classList.add('fi-part'); }, 1700);
-    setTimeout(function(){ i.hidden = true; i.classList.remove('fi-joue', 'fi-part'); }, 2450);
+    setTimeout(function(){ i.hidden = true; i.classList.remove('fi-joue', 'fi-part'); }, 2600);
   }
   // première vérification après le chargement (le voile d'accès se pose au démarrage des outils qui en ont un)
   function suivre(){
