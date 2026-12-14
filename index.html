@@ -2,6 +2,11 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<!-- 14/12/2026 (JFD : « le corps de l'appli apparaît en premier, puis une seconde après l'intro ») — écran de la couleur
+     de l'animation d'ouverture posé dès la première ligne, retiré quand l'animation démarre (ou quand le voile d'accès
+     s'affiche, ou au plus tard après 5 s) : l'outil n'apparaît plus avant l'intro. -->
+<style>html.fi-cache::after{content:"";position:fixed;inset:0;z-index:2147482999;background:#0F2238}</style>
+<script>(function(){try{if(sessionStorage.getItem('fidal.intro.argosadmin')==='1')return;if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;var d=document.documentElement;d.classList.add('fi-cache');setTimeout(function(){d.classList.remove('fi-cache')},5000)}catch(e){}})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>ARGOSAdmin</title>
@@ -2593,8 +2598,9 @@ accesVerifier();
 <script>
 (function(){
   var CLE = 'fidal.intro.argosadmin';
-  try { if (sessionStorage.getItem(CLE) === '1') return; } catch (e) {}
-  if (window.VUE_RELAIS || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  function decouvrir(){ document.documentElement.classList.remove('fi-cache'); }
+  try { if (sessionStorage.getItem(CLE) === '1') { decouvrir(); return; } } catch (e) {}
+  if (window.VUE_RELAIS || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { decouvrir(); return; }
   var fait = false;
   function voileVisible(){
     var ids = ['acces-voile', 'voile'];
@@ -2612,15 +2618,15 @@ accesVerifier();
   function jouer(){
     if (fait) return; fait = true;
     try { sessionStorage.setItem(CLE, '1'); } catch (e) {}
-    var i = document.getElementById('fidal-intro'); if (!i) return;
-    i.hidden = false; i.classList.add('fi-joue');
+    var i = document.getElementById('fidal-intro'); if (!i) { decouvrir(); return; }
+    i.hidden = false; i.classList.add('fi-joue'); decouvrir();
     setTimeout(function(){ i.classList.add('fi-part'); }, 1700);
     setTimeout(function(){ i.hidden = true; i.classList.remove('fi-joue', 'fi-part'); }, 2600);
   }
   // première vérification après le chargement (le voile d'accès se pose au démarrage des outils qui en ont un)
   function suivre(){
-    var t = setInterval(function(){ if (pret()) { clearInterval(t); jouer(); } }, 150);
-    setTimeout(function(){ clearInterval(t); }, 120000);
+    var t = setInterval(function(){ if (pret()) { clearInterval(t); jouer(); } else if (voileVisible()) decouvrir(); }, 150);
+    setTimeout(function(){ clearInterval(t); decouvrir(); }, 120000);
   }
   if (document.readyState === 'complete') setTimeout(suivre, 300); else window.addEventListener('load', function(){ setTimeout(suivre, 300); });
 })();
